@@ -33,6 +33,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ksni = "0.3.8"
+quick-xml = "0.41"
+reqwest = { version = "0.13", default-features = false, features = ["default-tls"] }
+time = { version = "0.3", features = ["parsing"] }
 
 [profile.dev]
 opt-level = 1

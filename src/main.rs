@@ -1,8 +1,11 @@
+mod analyze;
 mod app;
+mod boost;
 mod desktop;
 mod engine;
 mod format;
 mod incoming;
+mod search;
 mod settings;
 mod theme;
 mod tray;

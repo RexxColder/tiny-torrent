@@ -4,7 +4,7 @@ use egui::{
 };
 use egui_phosphor::regular as ph;
 
-use crate::theme;
+use crate::{analyze, format, theme};
 
 // ---------------------------------------------------------------------------
 // Botones
@@ -298,6 +298,208 @@ pub fn pill(ui: &mut Ui, label: &str, color: Color32) -> Response {
     }
 
     response
+}
+
+/// Chip clickeable para filtros de categorías y fuentes.
+pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        theme::medium(11.0),
+        if selected {
+            theme::primary()
+        } else {
+            theme::text_dim()
+        },
+    );
+    let size = Vec2::new(galley.size().x + 22.0, 27.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+
+    if ui.is_rect_visible(rect) {
+        let hover = ui
+            .ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+        let fill = if selected {
+            theme::alpha(theme::primary(), 30)
+        } else {
+            theme::surface_2().lerp_to_gamma(theme::surface_3(), hover)
+        };
+        ui.painter().rect_filled(rect, CornerRadius::same(9), fill);
+        let color = if selected {
+            theme::primary()
+        } else {
+            theme::text_dim().lerp_to_gamma(theme::text(), hover)
+        };
+        ui.painter().galley(
+            rect.center() - galley.size() / 2.0,
+            galley,
+            color,
+        );
+    }
+
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+// ---------------------------------------------------------------------------
+// Análisis de riesgo
+// ---------------------------------------------------------------------------
+
+/// Resumen del analizador de metadata para el diálogo de agregar.
+///
+/// Devuelve `true` si el usuario apretó el botón manual de desmarcar
+/// ejecutables. Nunca desmarca nada por su cuenta.
+pub fn risk_summary(
+    ui: &mut Ui,
+    report: &analyze::RiskReport,
+    ack: &mut bool,
+    warn_executables: bool,
+) -> bool {
+    use crate::analyze::RiskLevel;
+
+    let (color, icon) = match report.level {
+        RiskLevel::Low => (theme::success(), ph::CHECK_CIRCLE),
+        RiskLevel::Medium => (theme::warning(), ph::WARNING),
+        RiskLevel::High => (theme::error(), ph::WARNING_OCTAGON),
+        RiskLevel::Unknown => (theme::text_faint(), ph::QUESTION),
+    };
+    // Banner ámbar para revisar, rojo tenue para alto; bajo y no verificable
+    // quedan sobre la superficie normal para no gritar de más.
+    let fill = match report.level {
+        RiskLevel::Medium | RiskLevel::High => theme::alpha(color, 18),
+        _ => theme::surface_2(),
+    };
+
+    let mut clear_executables = false;
+    Frame::NONE
+        .fill(fill)
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(icon).font(theme::body(14.0)).color(color));
+                ui.label(
+                    RichText::new(report.level.label())
+                        .font(theme::semibold(11.5))
+                        .color(color),
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "Puntaje {} · {} archivo(s) · {}",
+                        report.score,
+                        report.total_files,
+                        format::bytes(report.total_bytes)
+                    ))
+                    .font(theme::body(9.5))
+                    .color(theme::text_faint()),
+                );
+            });
+
+            if !matches!(report.level, RiskLevel::Low) {
+                ui.label(
+                    RichText::new(report.level.description())
+                        .font(theme::body(10.0))
+                        .color(theme::text_dim()),
+                );
+            }
+
+            if report.level != RiskLevel::High
+                && (report.executables > 0 || report.archives > 0)
+            {
+                let mut parts = Vec::new();
+                if report.executables > 0 {
+                    parts.push(format!("{} ejecutable(s)/script(s)", report.executables));
+                }
+                if report.archives > 0 {
+                    parts.push(format!("{} comprimido(s)", report.archives));
+                }
+                ui.label(
+                    RichText::new(parts.join(" · "))
+                        .font(theme::body(9.5))
+                        .color(theme::text_faint()),
+                );
+            }
+
+            for finding in report.findings.iter().take(5) {
+                let dot = match finding.severity {
+                    analyze::Severity::Critical | analyze::Severity::High => theme::error(),
+                    analyze::Severity::Medium => theme::warning(),
+                    analyze::Severity::Low => theme::text_faint(),
+                };
+                let mut text = format!("{}: {}", finding.severity.label(), finding.message);
+                if let Some(file) = &finding.file {
+                    text.push_str("  ");
+                    text.push_str(&short_path(file));
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("•").font(theme::body(10.0)).color(dot));
+                    ui.add(
+                        Label::new(
+                            RichText::new(text)
+                                .font(theme::body(10.0))
+                                .color(theme::text_dim()),
+                        )
+                        .wrap(),
+                    );
+                });
+            }
+
+            let rest = report.findings.len().saturating_sub(5);
+            if rest > 0 {
+                ui.label(
+                    RichText::new(format!("y {rest} hallazgo(s) más"))
+                        .font(theme::body(9.5))
+                        .color(theme::text_faint()),
+                );
+            }
+
+            if report.needs_ack() {
+                ui.add_space(4.0);
+                ui.checkbox(
+                    ack,
+                    RichText::new("Entiendo el riesgo y quiero continuar")
+                        .font(theme::body(11.0))
+                        .color(theme::text()),
+                );
+            }
+
+            if warn_executables && report.executables > 0 {
+                ui.add_space(2.0);
+                let response = ui.small_button(format!(
+                    "No seleccionar ejecutables ({})",
+                    report.executables
+                ));
+                if response
+                    .on_hover_text(
+                        "Es opcional y manual: algunas apps y juegos legítimos traen ejecutables.",
+                    )
+                    .clicked()
+                {
+                    clear_executables = true;
+                }
+            }
+
+            ui.label(
+                RichText::new(
+                    "Análisis heurístico de nombres, rutas y tamaños; no mira el contenido.",
+                )
+                .font(theme::body(9.0))
+                .color(theme::text_faint()),
+            );
+        });
+
+    clear_executables
+}
+
+fn short_path(path: &str) -> String {
+    let clean = analyze::safe_display(path);
+    let mut chars = clean.chars();
+    let short: String = chars.by_ref().take(72).collect();
+    if chars.next().is_some() {
+        format!("{short}…")
+    } else {
+        short
+    }
 }
 
 // ---------------------------------------------------------------------------

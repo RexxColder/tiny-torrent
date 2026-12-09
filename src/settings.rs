@@ -32,6 +32,42 @@ pub struct Settings {
     /// Al cerrar la ventana, seguir descargando en segundo plano (activado por defecto).
     #[serde(default = "default_true")]
     pub background_on_close: bool,
+    /// Buscador de fuentes externas (Torznab). Apagado por defecto.
+    #[serde(default)]
+    pub search_enabled: bool,
+    /// Fuentes en formato `Nombre | URL` (una por línea).
+    #[serde(default)]
+    pub search_sources: Vec<String>,
+    /// Cantidad máxima de resultados por búsqueda.
+    #[serde(default = "default_search_limit")]
+    pub search_limit: usize,
+    /// Timeout por fuente, en segundos.
+    #[serde(default = "default_search_timeout")]
+    pub search_timeout_secs: u64,
+    /// Muestra “Verificar contenido…” en el menú contextual. Usa un workaround
+    /// (quitar y volver a agregar el torrent) porque librqbit 9.1 no tiene una
+    /// API de recheck. Apagado por defecto.
+    #[serde(default)]
+    pub experimental_recheck: bool,
+    /// Boost experimental: pausa las otras descargas y quita los límites
+    /// globales mientras esté activo. Apagado por defecto.
+    #[serde(default)]
+    pub experimental_boost: bool,
+    /// Analizador local de metadata en el diálogo de agregar. Es barato y no
+    /// usa red, por eso viene activado por defecto.
+    #[serde(default = "default_true")]
+    pub analysis_enabled: bool,
+    /// Ofrecer el botón manual "No seleccionar ejecutables" (nunca automático).
+    #[serde(default = "default_true")]
+    pub analysis_warn_executables: bool,
+}
+
+fn default_search_limit() -> usize {
+    100
+}
+
+fn default_search_timeout() -> u64 {
+    10
 }
 
 fn default_true() -> bool {
@@ -61,6 +97,14 @@ impl Default for Settings {
             window_size: default_window_size(),
             autostart: false,
             background_on_close: true,
+            search_enabled: false,
+            search_sources: Vec::new(),
+            search_limit: default_search_limit(),
+            search_timeout_secs: default_search_timeout(),
+            experimental_recheck: false,
+            experimental_boost: false,
+            analysis_enabled: true,
+            analysis_warn_executables: true,
         }
     }
 }
@@ -98,6 +142,17 @@ impl Settings {
         let tmp = path.with_extension("json.tmp");
         fs::write(&tmp, json)
             .with_context(|| format!("no se pudo escribir {}", tmp.display()))?;
+        // El archivo puede contener API keys de las fuentes de búsqueda.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = fs::metadata(&tmp)
+                .with_context(|| format!("no se pudo leer {}", tmp.display()))?
+                .permissions();
+            permissions.set_mode(0o600);
+            fs::set_permissions(&tmp, permissions)
+                .with_context(|| format!("no se pudo proteger {}", tmp.display()))?;
+        }
         fs::rename(&tmp, path)
             .with_context(|| format!("no se pudo mover {} a {}", tmp.display(), path.display()))?;
         Ok(())
@@ -153,11 +208,71 @@ mod tests {
     }
 
     #[test]
+    fn old_settings_without_search_use_safe_defaults() {
+        let settings: Settings = serde_json::from_str("{}").expect("JSON vacío válido");
+        assert!(!settings.search_enabled, "el buscador arranca apagado");
+        assert!(settings.search_sources.is_empty());
+        assert_eq!(settings.search_limit, 100);
+        assert_eq!(settings.search_timeout_secs, 10);
+    }
+
+    #[test]
+    fn old_settings_without_analysis_use_safe_defaults() {
+        let settings: Settings = serde_json::from_str("{}").expect("JSON vacío válido");
+        assert!(settings.analysis_enabled, "el analizador local viene activado");
+        assert!(settings.analysis_warn_executables);
+    }
+
+    #[test]
+    fn old_settings_without_boost_keep_it_disabled() {
+        let settings: Settings = serde_json::from_str("{}").expect("JSON vacío válido");
+        assert!(!settings.experimental_boost, "el boost arranca apagado");
+    }
+
+    #[test]
+    fn experimental_recheck_is_opt_in() {
+        let settings: Settings = serde_json::from_str("{}").expect("JSON vacío válido");
+        assert!(
+            !settings.experimental_recheck,
+            "verificar contenido no se muestra sin opt-in"
+        );
+
+        let settings: Settings = serde_json::from_str(r#"{"experimental_recheck":true}"#)
+            .expect("experimental_recheck válido");
+        assert!(settings.experimental_recheck);
+    }
+
+    #[test]
     fn expands_tilde_paths() {
         let home = directories::BaseDirs::new().expect("home").home_dir().to_path_buf();
         assert_eq!(expand_path("~"), home);
         assert_eq!(expand_path("~/Descargas"), home.join("Descargas"));
         assert_eq!(expand_path("/tmp/x"), PathBuf::from("/tmp/x"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saved_settings_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "tiny-settings-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("settings.json");
+        Settings::default().save(&path).expect("guardar ajustes");
+        let mode = std::fs::metadata(&path)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "settings.json puede tener API keys");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

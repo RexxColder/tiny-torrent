@@ -37,15 +37,27 @@ Capturas tomadas con torrents de demostración.
 - Al cerrar la ventana sigue en segundo plano (configurable); autostart opcional.
 - Lista de torrents con progreso, velocidades, ETA, estado y cantidad de pares.
 - Filtros laterales: todos, descargando, completados, en pausa y con errores.
-- Búsqueda por nombre o info hash.
+- Búsqueda por nombre o info hash en tu biblioteca.
+- Buscador opcional de fuentes Torznab (Jackett, Prowlarr o Bitmagnet local), apagado
+  por defecto y con filtros por tipo (apps, imágenes, videos, música, documentos,
+  comprimidos, juegos y otros). No incluye índice ni crawler propios.
 - Panel de detalles con cuatro pestañas:
   - **Resumen**: progreso, velocidades, ratio, estado, ruta de guardado.
-  - **Archivos**: selección de archivos a descargar (aplicable en caliente).
+  - **Archivos**: selección de archivos a descargar (aplicable en caliente), botón
+    **▶** para abrir lo ya descargado de audio, video o imagen con el reproductor
+    del sistema (avisa si el archivo todavía está incompleto) y modo opt-in
+    **“Descargar en orden”** para torrents de audio/video.
   - **Pares**: conexiones activas con cliente, estado y tráfico.
   - **Trackers**: lista de trackers del torrent.
+- **Análisis de riesgo** local al resolver un torrent: badge, hallazgos y confirmación
+  extra para riesgo alto. Mira nombres, rutas y tamaños; no inspecciona el contenido.
+- **Descargar en orden** (opt-in, solo audio/video): baja primero los archivos de media
+  uno por uno, con sus subtítulos. Es orden por archivo, no pieza por pieza.
+- Menú contextual ampliado: pausa/reanudar, abrir carpeta o archivo, copiar magnet,
+  info hash o nombre, detalles y quitar.
 - Pausar y reanudar individual o masivamente.
 - Quitar torrents, opcionalmente borrando los archivos descargados.
-- Copiar enlace magnet o info hash al portapapeles.
+- Copiar enlace magnet, info hash o nombre al portapapeles.
 - Abrir la carpeta de descarga desde la UI.
 - Bandeja de avisos (snackbar) para confirmar acciones y mostrar errores.
 - Animaciones suaves en barras de progreso, botones, diálogos y avisos.
@@ -76,6 +88,47 @@ oculte de verdad. El icono de bandeja sigue siendo StatusNotifierItem por D-Bus.
 Si preferís Wayland nativo, arrancá con `TINY_TORRENT_NATIVE_WAYLAND=1`: en ese modo cerrar
 solo minimiza la ventana y se restaura desde la barra de tareas (el protocolo no permite
 desminimizar ni ocultar desde la app).
+
+## Buscador (opcional)
+
+Tiny Torrent **no incluye un índice de torrents ni un crawler**. El buscador solo consulta
+las fuentes Torznab/Newznab que configures, y está apagado por defecto:
+
+1. Abrí **Ajustes → Buscar torrents** y activá el buscador.
+2. Agregá una fuente por línea con el formato `Nombre | URL`. Ejemplos:
+   - Jackett: `http://127.0.0.1:9117/api/v2.0/indexers/all/results/torznab/api?apikey=…`
+   - Prowlarr: el endpoint Torznab de cada indexador.
+   - Bitmagnet local: su endpoint Torznab (si lo tenés corriendo).
+3. Guardá y abrí **Buscar torrents** en la barra lateral.
+
+Los resultados se pueden filtrar por tipo y agregar por el mismo diálogo de siempre
+(archivos + carpeta). Los badges de la búsqueda dicen **“Sin analizar”**: recién al resolver
+la metadata se corre el análisis local de riesgo sobre nombres, rutas y tamaños. No mira el
+contenido ni descarga bytes, así que no puede garantizar que un archivo sea confiable.
+
+Al resolver un torrent, el diálogo de agregar muestra **“Análisis de riesgo”** con un badge
+(**Riesgo bajo**, **Revisar**, **Riesgo alto** o **No verificable**), hasta cinco hallazgos y,
+si el riesgo es alto, un checkbox obligatorio antes de habilitar **Descargar**. También podés
+pedir a mano **“No seleccionar ejecutables”**: nunca se desmarca nada solo.
+
+Las consultas revelan tu IP y el término buscado a la fuente que configures. Verificá que
+lo que descargás tenga licencia y sea legal en tu país. La API key se guarda en
+`settings.json` con permisos `0600`.
+
+## Funciones experimentales
+
+Están **apagadas por defecto** y se activan en **Ajustes → Experimental**:
+
+- **Boost**: pausa las otras descargas y quita los límites globales mientras está activo.
+  No garantiza más velocidad: solo libera recursos locales. Un crash con el boost activo
+  puede dejar las otras descargas pausadas (librqbit persiste `is_paused`).
+- **Verificar contenido**: como librqbit 9.1 no tiene una API de recheck, quita el torrent
+  de la lista y lo vuelve a agregar sin borrar los archivos. Se pierden las estadísticas
+  de subida y hay una ventana breve en la que el torrent no está en la lista. No se puede
+  cancelar durante la verificación.
+
+Estas dos funciones son para probar; no se recomiendan para uso diario hasta que librqbit
+exponga las APIs nativas.
 
 ## Compilar y ejecutar
 
@@ -170,7 +223,10 @@ se aplican al reiniciar la app; la carpeta de descarga se usa para los torrents 
 ## Atajos y gestos
 
 - **Doble clic** en una fila: abre los detalles del torrent.
-- **Clic derecho** en una fila: menú contextual (carpeta, magnet, hash, pausa, quitar).
+- **Clic derecho** en una fila: menú contextual con pausa/reanudar, abrir carpeta o
+  archivo, copiar (magnet, hash, nombre), detalles y quitar.
+- **Botón ▶** en la pestaña Archivos: abre lo descargado de audio, video o imagen con
+  el reproductor del sistema. No abre ejecutables ni scripts.
 - **Arrastrar** un `.torrent` a la ventana: abre el diálogo de agregar con el archivo elegido.
 
 ## Arquitectura
@@ -180,8 +236,11 @@ src/
 ├── main.rs      Arranque: tracing, paths, lock, runtime tokio, sesión, ventana eframe
 ├── app.rs       Estado de la UI, acciones, layout, paneles, diálogos y animaciones
 ├── engine.rs    Puente con librqbit: opciones, snapshots, archivos, pares y avisos
+├── analyze/     Analizador local de metadata y riesgo (nombres, rutas y tamaños; sin red)
+├── boost.rs     Estado y helpers del boost experimental (límites + pausas)
 ├── desktop.rs   Instalación de iconos y entrada .desktop (--install-desktop)
 ├── settings.rs  Settings y rutas XDG con guardado atómico
+├── search/      Cliente Torznab, resultados y filtros por categoría
 ├── theme.rs     Paletas Crema/Oscura/Blanca con acento Claude, fuentes Inter/Phosphor y estilos
 ├── tray.rs      Icono StatusNotifierItem y menú Mostrar/Salir
 ├── format.rs    Formato de bytes, velocidades, porcentajes, ratio y uptime
@@ -198,10 +257,16 @@ src/
 
 ## Estado y limitaciones
 
-- Versión 1.0.0. Tiene tests de humo de la sesión y del IPC (sin ventana ni red externa),
-  tests del formateo y regresiones de layout; no hay suite de integración de la UI.
-- No incluye notificaciones nativas, RSS ni búsqueda de torrents (a diferencia de
-  PicoTorrent).
+- Versión 1.0.0. Tiene 51 tests unitarios y 2 de layout (sesión, IPC, formateo, parser
+  Torznab, analizador, secuencial, boost y recheck); no hay suite de integración de la UI.
+- No incluye un índice de torrents ni un crawler: el buscador solo consulta fuentes
+  Torznab que configures. Tampoco incluye notificaciones nativas ni RSS.
+- El análisis de riesgo es local y heurístico: mira nombres, rutas y tamaños del
+  `.torrent`. No descarga ni inspecciona el contenido, no detecta malware y no reemplaza
+  a un análisis de malware; la ausencia de hallazgos no es una garantía. Los badges de la búsqueda
+  siguen en “Sin analizar” hasta que se resuelve la metadata.
+- Boost y “Verificar contenido” están detrás de flags experimentales apagados por defecto;
+  no se probaron con una sesión real ni con descargas completas.
 - No reanuda la ventana en la posición anterior (solo el tamaño).
 - La UI se probó visualmente en KDE Wayland/XWayland con una sesión sintética. No se
   probaron descargas reales completas, DHT/UPnP en una red doméstica, los diálogos nativos
