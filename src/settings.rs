@@ -204,7 +204,7 @@ pub fn apply_autostart(enabled: bool) -> anyhow::Result<()> {
         fs::create_dir_all(parent)
             .with_context(|| format!("no se pudo crear {}", parent.display()))?;
     }
-    let exe = std::env::current_exe().context("no se pudo determinar el binario actual")?;
+    let exe = crate::desktop::launch_path()?;
     let exec = exe.to_string_lossy().replace('"', "\\\"");
     let contents = format!(
         "[Desktop Entry]\n\

@@ -36,6 +36,20 @@ pub struct Installed {
     pub icons_dir: PathBuf,
 }
 
+/// Ruta del ejecutable que debe usarse al lanzar la app desde el menú/autostart.
+///
+/// Dentro de un AppImage, `current_exe()` apunta al montaje temporal; en ese caso
+/// usamos `$APPIMAGE`, que es la ruta real del archivo AppImage.
+pub fn launch_path() -> Result<PathBuf> {
+    if let Some(appimage) = std::env::var_os("APPIMAGE") {
+        let path = PathBuf::from(&appimage);
+        if !appimage.is_empty() {
+            return Ok(path);
+        }
+    }
+    std::env::current_exe().context("no se pudo determinar el binario actual")
+}
+
 /// Instala (o actualiza) la entrada del menú y los iconos para el usuario actual.
 pub fn install() -> Result<Installed> {
     let dirs = BaseDirs::new().context("no se pudo determinar el home del usuario")?;
@@ -60,7 +74,7 @@ pub fn install() -> Result<Installed> {
         .with_context(|| format!("no se pudo crear {}", scalable.display()))?;
     changed |= write_if_changed(&scalable.join(format!("{ICON_NAME}.svg")), ICON_SVG)?;
 
-    let exe = std::env::current_exe().context("no se pudo determinar el binario actual")?;
+    let exe = launch_path()?;
     let desktop = desktop_entry(&exe);
     let desktop_file = apps_dir.join(DESKTOP_FILE);
     changed |= write_if_changed(&desktop_file, desktop.as_bytes())?;
@@ -159,6 +173,24 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launch_path_prefers_appimage_env() {
+        let key = "APPIMAGE";
+        let old = std::env::var_os(key);
+        unsafe {
+            // Seguro en este test de un solo hilo lógico: solo toca esta variable.
+            std::env::set_var(key, "/tmp/Tiny Torrent.AppImage");
+        }
+        let path = launch_path().expect("ruta");
+        unsafe {
+            match old {
+                Some(value) => std::env::set_var(key, value),
+                None => std::env::remove_var(key),
+            }
+        }
+        assert_eq!(path, PathBuf::from("/tmp/Tiny Torrent.AppImage"));
+    }
 
     #[test]
     fn desktop_entry_has_name_icon_and_mime_types() {

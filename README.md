@@ -101,7 +101,19 @@ Para desarrollo:
 cargo run
 ```
 
-Si bajaste un release empaquetado (Linux x86_64), no hace falta compilar:
+Si bajaste un release empaquetado (Linux x86_64), no hace falta compilar.
+
+**AppImage (recomendada, portable):**
+
+```bash
+chmod +x Tiny-Torrent-1.0.0-x86_64.AppImage
+./Tiny-Torrent-1.0.0-x86_64.AppImage
+```
+
+La AppImage incluye las bibliotecas que suelen variar entre distros (OpenSSL, brotli,
+zstd) y fue compilada contra glibc 2.35, así que funciona en más sistemas que el tarball.
+
+**Tarball:**
 
 ```bash
 tar -xzf tiny-torrent-1.0.0-x86_64-linux.tar.gz
@@ -135,6 +147,10 @@ El comando escribe `~/.local/share/applications/tiny-torrent.desktop`, copia los
 `.torrent`. Volvé a correrlo si movés el binario, porque `Exec` guarda la ruta absoluta.
 
 Los iconos fuente están en `assets/icons/` (SVG + PNG multi-tamaño).
+
+Si ejecutás la AppImage y querés que aparezca en el menú, usá `--install-desktop`
+desde la propia AppImage (la entrada va a apuntar al archivo `.AppImage`, no a un
+montaje temporal).
 
 ## Dónde guarda los datos
 
